@@ -59,26 +59,32 @@ function EnzymeCore.EnzymeRules.forward(config, ofn::Const{typeof(cufunction)},
     end)
 end
 
+# The shadow of a mixed-activity argument is boxed in a `Ref`, which must not be converted
+# along with its contents
+@inline shadow_value(x::Annotation) = x.dval
+@inline shadow_value(x::MixedDuplicated) = x.dval[]
+@inline shadow_value(x::BatchMixedDuplicated) = map(getindex, x.dval)
+
 function EnzymeCore.EnzymeRules.forward(config, ofn::Const{typeof(cudaconvert)},
                                         ::Type{RT}, x::IT) where {RT, IT}
 
     if EnzymeRules.needs_primal(config) && EnzymeRules.needs_shadow(config)
         if EnzymeRules.width(config) == 1
-            Duplicated(ofn.val(x.val), ofn.val(x.dval))
+            Duplicated(ofn.val(x.val), ofn.val(shadow_value(x)))
         else
             tup = ntuple(Val(EnzymeRules.width(config))) do i
                 Base.@_inline_meta
-                ofn.val(x.dval[i])::eltype(RT)
+                ofn.val(shadow_value(x)[i])::eltype(RT)
             end
             BatchDuplicated(ofn.val(x.val), tup)
         end
     elseif EnzymeRules.needs_shadow(config)
         if EnzymeRules.width(config) == 1
-            ofn.val(x.dval)::EnzymeCore.shadow_type(config, RT)
+            ofn.val(shadow_value(x))::EnzymeCore.shadow_type(config, RT)
         else
             (ntuple(Val(EnzymeRules.width(config))) do i
                 Base.@_inline_meta
-                ofn.val(x.dval[i])::eltype(RT)
+                ofn.val(shadow_value(x)[i])::eltype(RT)
             end)::EnzymeCore.shadow_type(config, RT)
         end
     elseif EnzymeRules.needs_primal(config)
@@ -97,13 +103,13 @@ function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::Const{typeof(cudac
     
     shadow = if EnzymeRules.needs_shadow(config)
         if EnzymeRules.width(config) == 1 && !(IT <: Const)
-            ofn.val(x.dval)
+            ofn.val(shadow_value(x))
         elseif EnzymeRules.width(config) == 1 && IT <: Const
             ofn.val(EnzymeCore.make_zero(x.val))
         elseif !(IT <: Const)
           ntuple(Val(EnzymeRules.width(config))) do i
               Base.@_inline_meta
-              ofn.val(x.dval[i])
+              ofn.val(shadow_value(x)[i])
           end
         else
           ntuple(Val(EnzymeRules.width(config))) do i

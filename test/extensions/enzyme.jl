@@ -1,3 +1,4 @@
+using Adapt
 using Enzyme, EnzymeCore
 using GPUCompiler
 using StaticArrays
@@ -107,6 +108,29 @@ end
     A = CuArray(Float32.(1:64))
     dA = CUDA.ones(64)
     Enzyme.autodiff(Reverse, square_launch_false!, Duplicated(A, dA))
+    @test all(dA .≈ (2:2:128))
+end
+
+# a host-side wrapper mixing a float with an array, whose device-side representation
+# is the array alone (like a field whose grid carries scalar parameters)
+struct Scaled{A, T}
+    data::A
+    scale::T
+end
+
+Adapt.adapt_structure(to, x::Scaled) = Adapt.adapt(to, x.data)
+
+function square_scaled!(x)
+    @cuda blocks = 1 threads = length(x.data) square_kernel!(x)
+    return nothing
+end
+
+@testset "Reverse Kernel (mixed-activity argument)" begin
+    A = CuArray(Float32.(1:64))
+    dA = CUDA.ones(64)
+    x = Scaled(A, 3f0)
+    dx = Scaled(dA, 0f0)
+    Enzyme.autodiff(Reverse, square_scaled!, Duplicated(x, dx))
     @test all(dA .≈ (2:2:128))
 end
 
